@@ -1,0 +1,4 @@
+flask>=3.0.0
+flask-cors>=4.0.0
+google-play-scraper>=1.2.7
+flask-limiter>=3.0.0

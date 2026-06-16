@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Analyser</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --text: #000000;
+    --border: #e0e0e0;
+    --accent: #000000;
+    --muted: #757575;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  body { background: var(--bg); color: var(--text); font-family: var(--font); margin: 0; padding: 40px 20px; line-height: 1.5; }
+  .wrap { max-width: 600px; margin: 0 auto; }
+
+  .search-box {
+    display: flex; border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 16px; background: #fff; margin-bottom: 20px;
+  }
+  .search-box input { flex: 1; border: none; outline: none; font-size: 16px; }
+  .search-btn { background: none; border: none; cursor: pointer; color: var(--muted); font-weight: bold; }
+
+  .opts { display: flex; justify-content: center; gap: 10px; margin-bottom: 40px; font-size: 12px; }
+  .pill { background: none; border: 1px solid var(--border); padding: 4px 12px; border-radius: 4px; cursor: pointer; }
+  .pill.active { background: var(--text); color: #fff; border-color: var(--text); }
+
+  .status { font-size: 12px; color: var(--muted); margin-bottom: 12px; min-height: 18px; }
+  .err { font-size: 12px; color: #cc0000; margin-bottom: 12px; display: none; }
+
+  .card { border-bottom: 1px solid var(--border); padding: 20px 0; }
+  .card-head { display: flex; align-items: center; gap: 15px; margin-bottom: 15px; }
+  .app-icon { width: 40px; height: 40px; border-radius: 8px; background: #f0f0f0; }
+  .app-name { font-weight: 700; font-size: 18px; }
+  .scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .sc-label { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+  .sc-num { font-size: 20px; font-weight: 700; }
+  .sc-num.loading { color: var(--border); }
+  .sc-num.up   { color: #1a7f4b; }
+  .sc-num.down { color: #cc0000; }
+  .sc-delta { font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="search-box">
+    <input type="text" id="q" placeholder="Search an app in Play Store..." maxlength="100" autocomplete="off" autocorrect="off">
+    <button id="search-btn" class="search-btn">Search</button>
+  </div>
+
+  <div class="opts">
+    <button class="pill" data-n="50">50</button>
+    <button class="pill active" data-n="200">200</button>
+  </div>
+
+  <div class="status" id="status"></div>
+  <div class="err" id="err"></div>
+  <div id="cards"></div>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const esc = s => s == null ? "" : String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  let sampleSize = 200;
+  const _cache = {};
+
+  document.querySelectorAll(".pill").forEach(p => {
+    p.addEventListener("click", () => {
+      document.querySelectorAll(".pill").forEach(x => x.classList.remove("active"));
+      p.classList.add("active");
+      sampleSize = parseInt(p.dataset.n);
+    });
+  });
+
+  $("q").addEventListener("keydown", e => e.key === "Enter" && doSearch());
+  $("search-btn").addEventListener("click", doSearch);
+
+  function setStatus(msg) { $("status").textContent = msg; }
+  function setErr(msg) {
+    const el = $("err");
+    el.textContent = msg;
+    el.style.display = msg ? "" : "none";
+  }
+
+  async function doSearch() {
+    const q = $("q").value.trim();
+    if (!q) return;
+    $("search-btn").disabled = true;
+    setErr("");
+    setStatus("Searching…");
+    $("cards").innerHTML = "";
+
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&n=10`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Search failed");
+      if (!data.results.length) { setStatus("No results."); return; }
+
+      setStatus(`${data.results.length} apps found — loading ratings…`);
+
+      // Render skeleton cards immediately
+      $("cards").innerHTML = data.results.map(a => `
+        <div class="card">
+          <div class="card-head">
+            <img class="app-icon" src="${esc(a.icon)}" alt="" onerror="this.style.visibility='hidden'">
+            <div class="app-name">${esc(a.title)}</div>
+          </div>
+          <div class="scores">
+            <div>
+              <div class="sc-label">Overall</div>
+              <div class="sc-num">${a.score?.toFixed(1) || '—'}</div>
+            </div>
+            <div id="recent-${esc(a.appId)}">
+              <div class="sc-label">Recent (${sampleSize})</div>
+              <div class="sc-num loading">…</div>
+            </div>
+            <div id="latest-${esc(a.appId)}">
+              <div class="sc-label">Latest version</div>
+              <div class="sc-num loading">…</div>
+            </div>
+          </div>
+        </div>
+      `).join('');
+
+      // Enrich in parallel, with frontend cache
+      await Promise.allSettled(data.results.map(a => {
+        const key = `${a.appId}:${sampleSize}`;
+        if (_cache[key]) { fillCard(a.appId, _cache[key]); return Promise.resolve(); }
+        return fetch(`/api/analyse/${encodeURIComponent(a.appId)}?sample=${sampleSize}`)
+          .then(r => r.json())
+          .then(d => { if (!d.error) _cache[key] = d; fillCard(a.appId, d); })
+          .catch(() => fillErr(a.appId));
+      }));
+
+      setStatus(`Done · ${sampleSize} reviews sampled per app`);
+    } catch(e) {
+      setErr("⚠ " + e.message);
+      setStatus("");
+    } finally {
+      $("search-btn").disabled = false;
+    }
+  }
+
+  function deltaStr(d) {
+    if (d == null) return "";
+    return (d > 0 ? "▲ +" : "▼ ") + d.toFixed(2);
+  }
+  function numClass(d) {
+    if (d == null) return "";
+    return d > 0.05 ? "up" : d < -0.05 ? "down" : "";
+  }
+
+  function fillCard(appId, d) {
+    const re = $(`recent-${appId}`);
+    const la = $(`latest-${appId}`);
+    if (re) re.innerHTML = `
+      <div class="sc-label">Last ${d.sampleSize || sampleSize} reviews</div>
+      <div class="sc-num ${numClass(d.deltaRecent)}">${d.recentAvg?.toFixed(2) || '—'}</div>
+      <div class="sc-delta">${deltaStr(d.deltaRecent)}</div>
+    `;
+    if (la) la.innerHTML = `
+      <div class="sc-label">Latest version ${esc(d.latestVersion || '—')} (${d.latestVersionCount ?? '—'} reviews)</div>
+      <div class="sc-num ${numClass(d.deltaLatest)}">${d.latestVersionAvg?.toFixed(2) || '—'}</div>
+      <div class="sc-delta">${deltaStr(d.deltaLatest)}</div>
+    `;
+  }
+
+  function fillErr(appId) {
+    [`recent-${appId}`, `latest-${appId}`].forEach(id => {
+      const el = $(id);
+      if (el) el.innerHTML = `<div class="sc-label">Error</div><div class="sc-num" style="color:#cc0000">—</div>`;
+    });
+  }
+</script>
+</body>
+</html>
