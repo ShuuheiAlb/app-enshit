@@ -1,5 +1,6 @@
 """
 Enshittification Analyser — Flask backend
+Real data only. No AI. No estimates.
 """
 
 import logging
@@ -189,7 +190,7 @@ def api_search():
         "score":     round(r["score"], 2) if r.get("score") else None,
         "installs":  r.get("installs"),
         "free":      r.get("free"),
-    } for r in results_raw]
+    } for r in results_raw if r.get("appId")]
 
     data = {"results": apps, "query": q}
     _cache_set(cache_key, data)

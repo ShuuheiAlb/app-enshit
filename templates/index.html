@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Analyser</title>
+<title>App Enshittification Review Ranker</title>
 <style>
   :root {
     --bg: #ffffff;
@@ -23,24 +23,49 @@
   .search-box input { flex: 1; border: none; outline: none; font-size: 16px; }
   .search-btn { background: none; border: none; cursor: pointer; color: var(--muted); font-weight: bold; }
 
-  .opts { display: flex; justify-content: center; gap: 10px; margin-bottom: 40px; font-size: 12px; }
-  .pill { background: none; border: 1px solid var(--border); padding: 4px 12px; border-radius: 4px; cursor: pointer; }
-  .pill.active { background: var(--text); color: #fff; border-color: var(--text); }
+  .opts {
+    display: flex; align-items: center; justify-content: flex-end;
+    gap: 10px; margin-bottom: 40px; font-size: 12px; color: var(--muted);
+  }
+  .pill-group {
+    display: flex; border: 1px solid var(--border);
+    border-radius: 999px; overflow: hidden;
+  }
+  .pill {
+    background: none; border: none; padding: 5px 16px;
+    font-size: 12px; cursor: pointer; color: var(--muted);
+    transition: background .15s, color .15s;
+  }
+  .pill:first-child { border-right: 1px solid var(--border); }
+  .pill.active { background: var(--text); color: #fff; }
 
-  .status { font-size: 12px; color: var(--muted); margin-bottom: 12px; min-height: 18px; }
-  .err { font-size: 12px; color: #cc0000; margin-bottom: 12px; display: none; }
+  .status { font-size: 15px; color: var(--muted); margin-bottom: 12px; min-height: 22px; }
+  .err { font-size: 13px; color: #cc0000; margin-bottom: 12px; display: none; }
 
-  .card { border-bottom: 1px solid var(--border); padding: 20px 0; }
+  .card { border-bottom: 1px solid var(--border); padding: 20px 0; transition: background-color .4s ease; }
+  .card.finalised { animation: settle .6s ease; }
+  @keyframes settle {
+    0%   { background-color: rgba(26,127,75,0.08); }
+    100% { background-color: transparent; }
+  }
   .card-head { display: flex; align-items: center; gap: 15px; margin-bottom: 15px; }
   .app-icon { width: 40px; height: 40px; border-radius: 8px; background: #f0f0f0; }
   .app-name { font-weight: 700; font-size: 18px; }
   .scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-  .sc-label { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+  .sc-label { font-size: 12px; color: var(--muted); text-transform: uppercase; }
   .sc-num { font-size: 20px; font-weight: 700; }
-  .sc-num.loading { color: var(--border); }
   .sc-num.up   { color: #1a7f4b; }
   .sc-num.down { color: #cc0000; }
-  .sc-delta { font-size: 11px; color: var(--muted); }
+  .sc-delta { font-size: 12px; color: var(--muted); }
+
+  /* Spinner */
+  .spinner {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid var(--border); border-top-color: var(--muted);
+    animation: spin .7s linear infinite;
+    display: inline-block; margin-top: 4px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -51,8 +76,11 @@
   </div>
 
   <div class="opts">
-    <button class="pill" data-n="50">50</button>
-    <button class="pill active" data-n="200">200</button>
+    <span>Num of reviews</span>
+    <div class="pill-group">
+      <button class="pill active" data-n="50">50</button>
+      <button class="pill" data-n="200">200</button>
+    </div>
   </div>
 
   <div class="status" id="status"></div>
@@ -63,7 +91,8 @@
 <script>
   const $ = id => document.getElementById(id);
   const esc = s => s == null ? "" : String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-  let sampleSize = 200;
+  let sampleSize = 50;
+  let isSearching = false;
   const _cache = {};
 
   document.querySelectorAll(".pill").forEach(p => {
@@ -86,7 +115,8 @@
 
   async function doSearch() {
     const q = $("q").value.trim();
-    if (!q) return;
+    if (!q || isSearching) return;
+    isSearching = true;
     $("search-btn").disabled = true;
     setErr("");
     setStatus("Searching…");
@@ -96,36 +126,37 @@
       const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&n=10`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Search failed");
-      if (!data.results.length) { setStatus("No results."); return; }
+      const results = data.results.filter(a => a.appId && a.appId !== "null");
+      if (!results.length) { setStatus("No results."); return; }
 
-      setStatus(`${data.results.length} apps found — loading ratings…`);
+      setStatus(`${results.length} apps found — loading ratings…`);
 
       // Render skeleton cards immediately
-      $("cards").innerHTML = data.results.map(a => `
+      $("cards").innerHTML = results.map(a => `
         <div class="card">
           <div class="card-head">
             <img class="app-icon" src="${esc(a.icon)}" alt="" onerror="this.style.visibility='hidden'">
             <div class="app-name">${esc(a.title)}</div>
           </div>
           <div class="scores">
-            <div>
-              <div class="sc-label">Overall</div>
-              <div class="sc-num">${a.score?.toFixed(1) || '—'}</div>
-            </div>
             <div id="recent-${esc(a.appId)}">
-              <div class="sc-label">Recent (${sampleSize})</div>
-              <div class="sc-num loading">…</div>
+              <div class="sc-label">Recently</div>
+              <div class="sc-num"><span class="spinner"></span></div>
             </div>
             <div id="latest-${esc(a.appId)}">
               <div class="sc-label">Latest version</div>
-              <div class="sc-num loading">…</div>
+              <div class="sc-num"><span class="spinner"></span></div>
+            </div>
+            <div>
+              <div class="sc-label">All-time</div>
+              <div class="sc-num">${a.score != null ? a.score.toFixed(2) : '—'}</div>
             </div>
           </div>
         </div>
       `).join('');
 
       // Enrich in parallel, with frontend cache
-      await Promise.allSettled(data.results.map(a => {
+      await Promise.allSettled(results.map(a => {
         const key = `${a.appId}:${sampleSize}`;
         if (_cache[key]) { fillCard(a.appId, _cache[key]); return Promise.resolve(); }
         return fetch(`/api/analyse/${encodeURIComponent(a.appId)}?sample=${sampleSize}`)
@@ -139,6 +170,7 @@
       setErr("⚠ " + e.message);
       setStatus("");
     } finally {
+      isSearching = false;
       $("search-btn").disabled = false;
     }
   }
@@ -156,15 +188,23 @@
     const re = $(`recent-${appId}`);
     const la = $(`latest-${appId}`);
     if (re) re.innerHTML = `
-      <div class="sc-label">Last ${d.sampleSize || sampleSize} reviews</div>
-      <div class="sc-num ${numClass(d.deltaRecent)}">${d.recentAvg?.toFixed(2) || '—'}</div>
+      <div class="sc-label">Recently (${d.sampleSize || sampleSize})</div>
+      <div class="sc-num ${numClass(d.deltaRecent)}">${d.recentAvg != null ? d.recentAvg.toFixed(2) : '—'}</div>
       <div class="sc-delta">${deltaStr(d.deltaRecent)}</div>
     `;
     if (la) la.innerHTML = `
-      <div class="sc-label">Latest version ${esc(d.latestVersion || '—')} (${d.latestVersionCount ?? '—'} reviews)</div>
-      <div class="sc-num ${numClass(d.deltaLatest)}">${d.latestVersionAvg?.toFixed(2) || '—'}</div>
+      <div class="sc-label">Latest version (${d.latestVersionCount ?? '—'})</div>
+      <div class="sc-num ${numClass(d.deltaLatest)}">${d.latestVersionAvg != null ? d.latestVersionAvg.toFixed(2) : '—'}</div>
       <div class="sc-delta">${deltaStr(d.deltaLatest)}</div>
     `;
+    // Pulse the whole card to mark it as finalised, without reordering anything
+    const card = re ? re.closest(".card") : null;
+    if (card) {
+      card.classList.remove("finalised");
+      // restart animation
+      void card.offsetWidth;
+      card.classList.add("finalised");
+    }
   }
 
   function fillErr(appId) {
