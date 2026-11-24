@@ -1,12 +1,12 @@
 """
 Enshittification Analyser — Flask backend
-Real data only. No AI. No estimates.
 """
 
 import logging
 import os
 import re
 import time
+import requests
 from threading import Lock
 
 from flask import Flask, jsonify, render_template, request
@@ -152,6 +152,57 @@ def _build_result(app_id: str, meta: dict, recent: dict, sample_size: int) -> di
         "url":                f"https://play.google.com/store/apps/details?id={app_id}",
     }
 
+_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+def _icon_key(url):
+    return url.split("=")[0] if url else None
+
+
+def _html_ids(q: str) -> list:
+    r = requests.get(
+        "https://play.google.com/store/search",
+        params={"q": q, "c": "apps", "hl": "en", "gl": "us"},
+        headers=_HEADERS,
+        timeout=15,
+    )
+    r.raise_for_status()
+    ids = re.findall(r"/store/apps/details\?id=([A-Za-z0-9._]+)", r.text)
+    return list(dict.fromkeys(ids))
+
+
+def _recover_ids(results_raw: list, q: str) -> list:
+    broken = [r for r in results_raw if not r.get("appId")]
+    if not broken:
+        return results_raw
+
+    try:
+        html_ids = _html_ids(q)
+    except Exception as e:
+        log.warning("HTML ID fetch failed for %r: %s", q, e)
+        return results_raw
+
+    known = {r["appId"] for r in results_raw if r.get("appId")}
+    candidates = [i for i in html_ids if i not in known]
+
+    for r in broken:
+        key = _icon_key(r.get("icon"))
+        for cid in candidates[:5]:
+            try:
+                meta = gplay_app(cid, lang="en", country="us")
+            except Exception:
+                continue
+            if _icon_key(meta.get("icon")) == key or meta.get("title") == r.get("title"):
+                r["appId"] = cid
+                candidates.remove(cid)
+                log.info("Recovered %s -> %s", r.get("title"), cid)
+                break
+    return results_raw
+
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
@@ -178,6 +229,7 @@ def api_search():
 
     try:
         results_raw = search(q, n_hits=n, lang="en", country="us")
+        results_raw = _recover_ids(results_raw, q)
     except Exception as e:
         log.error("Search failed: %s", e)
         return jsonify({"error": "Play Store search failed. Check your internet connection."}), 502
