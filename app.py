@@ -88,7 +88,7 @@ def _fetch_recent(app_id: str, count: int) -> dict:
     result, _ = reviews(
         app_id,
         lang="en",
-        country="us",
+        country="au",
         sort=Sort.NEWEST,
         count=count,
     )
@@ -203,7 +203,7 @@ def _recover_ids(results_raw: list, q: str) -> list:
         key = _icon_key(r.get("icon"))
         for cid in candidates[:5]:
             try:
-                meta = gplay_app(cid, lang="en", country="us")
+                meta = gplay_app(cid, lang="en", country="au")
             except Exception:
                 continue
             if _icon_key(meta.get("icon")) == key or meta.get("title") == r.get("title"):
@@ -239,7 +239,7 @@ def api_search():
         return jsonify(cached)
 
     try:
-        results_raw = search(q, n_hits=n, lang="en", country="us")
+        results_raw = search(q, n_hits=n, lang="en", country="au")
         results_raw = _recover_ids(results_raw, q)
     except Exception as e:
         log.error("Search failed: %s", e)
@@ -270,9 +270,9 @@ def api_analyse(app_id: str):
         return jsonify({"error": str(e)}), 400
 
     raw_sample = request.args.get("sample", 200)
-    sample_size = _sanitise_int(raw_sample, default=200, min_val=50, max_val=200)
-    # Snap to only valid values: 50 or 200
-    sample_size = 50 if sample_size <= 50 else 200
+    sample_size = _sanitise_int(raw_sample, default=200, min_val=40, max_val=200)
+    # Snap to only valid values: 40 or 200
+    sample_size = 40 if sample_size <= 40 else 200
 
     cache_key = f"analyse:{safe_id}:{sample_size}"
     cached = _cache_get(cache_key)
@@ -281,7 +281,7 @@ def api_analyse(app_id: str):
         return jsonify(cached)
 
     try:
-        meta = gplay_app(safe_id, lang="en", country="us")
+        meta = gplay_app(safe_id, lang="en", country="au")
     except Exception as e:
         log.error("App fetch failed for %s: %s", safe_id, e)
         return jsonify({"error": f"App not found: {safe_id}"}), 404
