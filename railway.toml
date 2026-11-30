@@ -1,7 +1,4 @@
-[build]
-builder = "NIXPACKS"
-
 [deploy]
-startCommand = "python app.py"
+startCommand = "gunicorn app:flask_app --workers 1 --threads 8 --bind 0.0.0.0:$PORT"
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3

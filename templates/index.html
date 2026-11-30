@@ -95,7 +95,7 @@
   <div class="opts">
     <span>Num of reviews</span>
     <div class="pill-group">
-      <button class="pill active" data-n="50">50</button>
+      <button class="pill active" data-n="40">40</button>
       <button class="pill" data-n="200">200</button>
     </div>
   </div>
@@ -109,7 +109,7 @@
   const $ = id => document.getElementById(id);
   const esc = s => s == null ? "" : String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 
-  let sampleSize = 50;
+  let sampleSize = 40;
   let isSearching = false;
   const _cache = {};
   let cards = [];   // [{ appId, el }]

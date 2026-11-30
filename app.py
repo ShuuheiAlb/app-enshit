@@ -22,12 +22,22 @@ flask_app = Flask(__name__)
 CORS(flask_app)
 
 # ── Rate limiting ──────────────────────────────────────────────────────────────
+from werkzeug.middleware.proxy_fix import ProxyFix
+flask_app.wsgi_app = ProxyFix(flask_app.wsgi_app, x_for=1)
+
 limiter = Limiter(
     get_remote_address,
     app=flask_app,
     default_limits=["200 per hour", "30 per minute"],
     storage_uri="memory://",
 )
+
+global_limiter = limiter.shared_limit(
+    "600 per hour; 60 per minute",
+    scope="play_store",
+    key_func=lambda: "global",
+)
+
 
 # ── In-memory cache ────────────────────────────────────────────────────────────
 _cache: dict = {}
@@ -213,6 +223,7 @@ def index():
 
 @flask_app.route("/api/search")
 @limiter.limit("20 per minute; 100 per hour")
+@global_limiter
 def api_search():
     raw_q = request.args.get("q", "")
     try:
@@ -251,6 +262,7 @@ def api_search():
 
 @flask_app.route("/api/analyse/<path:app_id>")
 @limiter.limit("60 per minute; 150 per hour")
+@global_limiter
 def api_analyse(app_id: str):
     try:
         safe_id = _sanitise_app_id(app_id)
