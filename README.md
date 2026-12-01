@@ -1,10 +1,10 @@
 # Appenshit
 
-### App Enshittification Review Ranker
+### App Enshittification Review Tracker
 
 **Live site: https://appenshit.up.railway.app**
 
-Scrapes Google Play Store directly and shows three numbers side by side for
+Upon searching for an app, scrapes Google Play Store directly and shows three numbers side by side for
 any app:
 
 - **Overall** — the all-time average rating shown on the store listing
