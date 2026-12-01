@@ -1,4 +1,4 @@
-# App Enshittification Review Ranker
+# Appenshit - Play Store App Ranker
 
 **Live site: https://appenshit.up.railway.app**
 
